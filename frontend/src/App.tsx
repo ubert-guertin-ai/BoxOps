@@ -1,21 +1,33 @@
-import { createBrowserRouter, RouterProvider } from "react-router-dom";
+import "./App.css";
+
+import {
+  createBrowserRouter,
+  Navigate,
+  RouterProvider,
+} from "react-router-dom";
 
 import RootLayout from "./layouts/RootLayout";
-import HomePage from "./pages/Home";
+import ProductsPage from "./pages/Products";
+import ChatPage from "./pages/Chat";
 import AboutPage from "./pages/About";
-import ContactPage from "./pages/Contact";
+import ProductServices from "./services/productService";
 
 const router = createBrowserRouter([
   {
-    path: '/',
+    path: "/",
     element: <RootLayout />,
     children: [
-      { index: true, element: <HomePage /> },
-      { path: 'about', element: <AboutPage/> },
-      { path: 'contact', element: <ContactPage/> },
-    ]
-  }
-])
+      { index: true, element: <Navigate to="/products" replace /> },
+      {
+        path: "products",
+        element: <ProductsPage />,
+        loader: () => ProductServices.getAll(),
+      },
+      { path: "chat", element: <ChatPage /> },
+      { path: "about", element: <AboutPage /> },
+    ],
+  },
+]);
 
 export default function App() {
   return <RouterProvider router={router} />;
