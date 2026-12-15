@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BoxOps : comment le backend fonctionne</title>
+<style>
+:root { color-scheme: light dark; --bg:#fff; --fg:#1d1d1f; --soft:#62626a; --line:#e2e2e6; --code:#f5f5f7; --link:#0b57c2; }
+@media (prefers-color-scheme: dark) { :root { --bg:#17171a; --fg:#e8e8ea; --soft:#a0a0aa; --line:#33333a; --code:#212126; --link:#8ab4f8; } }
+* { box-sizing: border-box; }
+body { margin:0 auto; max-width:780px; padding:48px 20px 96px; background:var(--bg); color:var(--fg); font:16px/1.65 system-ui, sans-serif; }
+h1 { font-size:1.9rem; line-height:1.2; margin:0 0 8px; }
+h2 { font-size:1.35rem; margin:56px 0 12px; padding-top:20px; border-top:1px solid var(--line); }
+h3 { font-size:1.05rem; margin:28px 0 8px; }
+a { color:var(--link); }
+code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+code { background:var(--code); padding:.1em .35em; border-radius:4px; font-size:.87em; overflow-wrap:anywhere; }
+pre { background:var(--code); padding:14px 16px; border-radius:8px; overflow-x:auto; font-size:13px; line-height:1.5; }
+td code { overflow-wrap:normal; }
+pre code { background:none; padding:0; font-size:inherit; overflow-wrap:normal; }
+.table { overflow-x:auto; }
+table { border-collapse:collapse; width:100%; font-size:.93rem; }
+th, td { text-align:left; vertical-align:top; padding:8px 12px 8px 0; border-bottom:1px solid var(--line); }
+th { color:var(--soft); font-weight:600; }
+li { margin:6px 0; }
+.soft { color:var(--soft); }
+nav ol { columns:2; padding-left:20px; }
+@media (max-width:560px) { nav ol { columns:1; } }
+@media print { pre { white-space:pre-wrap; } }
+</style>
+</head>
+<body>
+
+<h1>BoxOps : comment le backend fonctionne</h1>
+<p>Une API Django qui fait deux choses : gérer un catalogue de meubles, et faire répondre un vendeur IA qui fouille dans ce catalogue.</p>
+
+<nav aria-label="Sommaire"><ol>
+<li><a href="#idee">L'idée générale</a></li>
+<li><a href="#fichiers">Les fichiers</a></li>
+<li><a href="#donnees">Les données</a></li>
+<li><a href="#api">L'API</a></li>
+<li><a href="#trajet">Le trajet d'un message</a></li>
+<li><a href="#agent">L'agent IA</a></li>
+<li><a href="#extras">Images et faux produits</a></li>
+<li><a href="#lancer">Lancer le projet</a></li>
+<li><a href="#refaire">En refaire un pareil</a></li>
+<li><a href="#pieges">Pièges connus</a></li>
+</ol></nav>
+
+<h2 id="idee">1. L'idée générale</h2>
+<pre><code>Frontend React (localhost:5173)
+      │  JSON
+      ▼
+boxops/urls.py ──► product/  catalogue : lire, créer, modifier, supprimer
+      │                ▲
+      │                │ les outils de l'agent lisent les produits
+      └──────────► chat/     conversations + agent IA ──► API Claude
+
+product/ et chat/ gardent leurs données dans db.sqlite3</code></pre>
+<p>Chaque requête traverse les mêmes couches, et chaque couche a un seul travail :</p>
+<div class="table"><table>
+<tr><th>Couche</th><th>Travail</th></tr>
+<tr><td><code>urls.py</code></td><td>Associe une adresse à une vue.</td></tr>
+<tr><td><code>views.py</code></td><td>Reçoit la requête et renvoie la réponse. Presque pas de logique.</td></tr>
+<tr><td><code>serializers.py</code></td><td>Valide le JSON qui entre, transforme les objets en JSON à la sortie.</td></tr>
+<tr><td><code>services.py</code></td><td>La logique : quoi faire, dans quel ordre, quoi sauvegarder.</td></tr>
+<tr><td><code>models.py</code></td><td>Décrit les tables de la base de données.</td></tr>
+</table></div>
+<p><code>product</code> n'a pas de <code>services.py</code> : il n'a pas de logique propre, Django REST Framework (DRF) suffit.</p>
+
+<h2 id="fichiers">2. Les fichiers</h2>
+<pre><code>backend/
+├── manage.py               lance toutes les commandes Django
+├── requirements.txt        dépendances
+├── Dockerfile              image Docker (serveur de développement)
+├── .env.local              ta clé ANTHROPIC_API_KEY (ignoré par git)
+├── .env/                   l'environnement virtuel Python, pas un fichier de config !
+├── boxops/                 le projet
+│   ├── settings.py         apps installées, CORS, base de données
+│   └── urls.py             toutes les routes
+├── product/                le catalogue
+│   ├── models.py           table Product
+│   ├── serializers.py      Product ⇄ JSON
+│   ├── views.py            CRUD + image
+│   ├── images.py           dessine un produit en SVG
+│   └── management/commands/seed_products.py   crée de faux produits
+└── chat/                   le vendeur IA
+    ├── models.py           tables Conversation et Message
+    ├── serializers.py      validation du prompt, JSON des conversations
+    ├── views.py            routes du chat
+    ├── services.py         déroulement d'un message, sauvegarde
+    ├── agent.py            prompt système, boucle LangGraph, historique
+    └── tools.py            les 3 outils que l'IA peut appeler</code></pre>
+
+<h2 id="donnees">3. Les données</h2>
+<div class="table"><table>
+<tr><th>Table</th><th>Contenu</th></tr>
+<tr><td><code>Product</code></td><td>Identité (<code>sku</code>, nom, catégorie, style), dimensions en cm, poids en kg, matériaux, couleur, prix, stock, délai de livraison, <code>status</code> (<code>draft</code>, <code>active</code>, <code>discontinued</code>).</td></tr>
+<tr><td><code>Conversation</code></td><td><code>title</code>, <code>is_finished</code>, dates. Triée par dernier message.</td></tr>
+<tr><td><code>Message</code></td><td>Sa conversation, <code>role</code> (<code>user</code> ou <code>bot</code>), <code>type</code>, et <code>content</code> en JSON.</td></tr>
+</table></div>
+<p>Deux identifiants : <code>id</code> reste interne, <code>uuid</code> sert dans les URL. On ne peut donc pas deviner les adresses en comptant.</p>
+<h3>Le champ clé : <code>Message.type</code></h3>
+<p>Il dit au frontend quel composant afficher, et détermine la forme de <code>content</code> :</p>
+<div class="table"><table>
+<tr><th>type</th><th>content</th><th>Affichage</th></tr>
+<tr><td><code>text</code></td><td><code>{text}</code></td><td>Une bulle</td></tr>
+<tr><td><code>choice_card</code></td><td><code>{text, products: [...]}</code></td><td>Des cartes de produits</td></tr>
+<tr><td><code>form</code></td><td><code>{text, fields: [...]}</code></td><td>Un petit formulaire</td></tr>
+<tr><td><code>yes_no</code></td><td><code>{text, goodbye?}</code></td><td>Boutons Oui / Non</td></tr>
+</table></div>
+<p>Les produits sont copiés dans le message. Une vieille conversation montre donc le prix de l'époque, même si le produit a changé depuis.</p>
+
+<h2 id="api">4. L'API</h2>
+<div class="table"><table>
+<tr><th>Méthode et route</th><th>Effet</th></tr>
+<tr><td><code>GET POST /api/products/</code></td><td>Lister, créer</td></tr>
+<tr><td><code>GET PUT PATCH DELETE /api/products/&lt;uuid&gt;/</code></td><td>Lire, modifier, supprimer</td></tr>
+<tr><td><code>GET /api/products/&lt;uuid&gt;/image/</code></td><td>Image SVG du produit</td></tr>
+<tr><td><code>POST /api/chat/</code></td><td>Envoyer un message, recevoir la réponse</td></tr>
+<tr><td><code>GET POST /api/conversations/</code></td><td>Lister, démarrer (avec le mot d'accueil)</td></tr>
+<tr><td><code>GET PATCH DELETE /api/conversations/&lt;uuid&gt;/</code></td><td>Lire avec les messages, renommer ou terminer, supprimer</td></tr>
+<tr><td><code>/admin/</code></td><td>Interface d'administration de Django</td></tr>
+</table></div>
+<p>Le CRUD des produits ne demande presque pas de code : <code>ModelViewSet</code> fournit les actions et <code>DefaultRouter</code> fabrique les URL. La barre oblique finale compte.</p>
+<h3>Exemple</h3>
+<pre><code>POST /api/chat/
+{"prompt": "un divan à moins de 500", "conversation": null}
+
+200
+{"conversation": {"uuid": "…", "title": "un divan à moins de 500", "is_finished": false, …},
+ "messages": [
+   {"role": "bot",  "type": "text", "content": {"text": "Hi! How can I help you?"}, …},
+   {"role": "user", "type": "text", "content": {"text": "un divan à moins de 500"}, …},
+   {"role": "bot",  "type": "choice_card", "content": {"text": "…", "products": […]}, …}]}</code></pre>
+<p>Pour continuer, renvoie le <code>uuid</code> reçu dans <code>conversation</code>. Erreurs : <code>400</code> si la conversation est terminée ou n'existe pas, <code>503</code> si l'IA échoue.</p>
+
+<h2 id="trajet">5. Le trajet d'un message</h2>
+<ol>
+<li><strong><code>ChatView.post</code></strong> passe le JSON à <code>PromptSerializer</code>, qui vérifie le texte (4000 caractères maximum) et transforme l'uuid en objet <code>Conversation</code>.</li>
+<li><strong><code>send_prompt</code></strong> (<code>services.py</code>) prend le relais. Raccourci : si le bot vient de demander « tu le prends ? » et que le client clique Oui, il répond avec le <code>goodbye</code> déjà écrit, sans appeler l'IA.</li>
+<li><strong><code>run_agent</code></strong> (<code>agent.py</code>) assemble le prompt système, l'historique et le nouveau message, puis lance la boucle.</li>
+<li><strong>L'IA</strong> cherche dans le catalogue, puis appelle <code>respond</code>. On obtient un <code>type</code> et un <code>content</code>.</li>
+<li><strong><code>send_prompt</code></strong> sauvegarde la question et la réponse dans une seule transaction. Si l'IA a échoué, rien n'est enregistré.</li>
+<li><strong><code>ChatView</code></strong> renvoie la conversation et les nouveaux messages.</li>
+</ol>
+<p>L'appel à l'IA se fait <em>avant</em> la transaction : il est lent, et il ne faut pas bloquer la base pendant ce temps.</p>
+
+<h2 id="agent">6. L'agent IA</h2>
+<p>Un agent, c'est un modèle dans une boucle : il demande un outil, ton code l'exécute, il lit le résultat, et il recommence jusqu'à ce qu'il ait sa réponse.</p>
+<pre><code>START ──► model ──► tools ──► respond a réussi ? ──oui──► END
+            ▲                        │
+            └──────────non───────────┘</code></pre>
+<h3>Les trois outils (<code>tools.py</code>)</h3>
+<div class="table"><table>
+<tr><th>Outil</th><th>Rôle</th></tr>
+<tr><td><code>search_product</code></td><td>Filtre le catalogue. Renvoie le total et les 10 moins chers, en résumé.</td></tr>
+<tr><td><code>get_product_details</code></td><td>Renvoie toute la fiche d'un produit à partir de son SKU.</td></tr>
+<tr><td><code>respond</code></td><td>Répond au client. C'est le seul outil qui termine le tour.</td></tr>
+</table></div>
+<h3>Les six idées à retenir</h3>
+<ol>
+<li><strong>Répondre est un outil.</strong> Avec <code>tool_choice="any"</code>, le modèle doit toujours appeler un outil. La réponse arrive donc structurée (type, texte, produits), jamais en texte libre à décoder.</li>
+<li><strong>Pydantic valide tout.</strong> Chaque outil a un schéma. Les descriptions des champs et la docstring sont envoyées au modèle : elles font partie du prompt.</li>
+<li><strong>Les erreurs retournent au modèle.</strong> Un filtre invalide ou un SKU inventé devient un message d'erreur qu'il lit pour se corriger.</li>
+<li><strong>L'IA n'écrit jamais de SQL.</strong> Elle remplit des filtres, et <code>LOOKUPS</code> les traduit en requête Django (<code>max_price</code> devient <code>price__lte</code>). Elle ne voit que les produits actifs.</li>
+<li><strong>Un outil renvoie deux choses</strong> : un petit texte pour le modèle (« Shown to the user. ») et un <code>artifact</code> pour ton code (le vrai contenu). Un artifact présent signifie que le tour est fini.</li>
+<li><strong>La boucle est bornée.</strong> <code>MAX_STEPS = 20</code> donne 10 appels au modèle au maximum, puis une erreur 503.</li>
+</ol>
+<h3>La mémoire</h3>
+<p>Le modèle ne se souvient de rien. À chaque message, <code>load_history</code> relit la base et reconstruit l'échange, en présentant les réponses du bot comme des appels à <code>respond</code>. Les résultats de recherche ne sont pas gardés, alors le prompt lui dit de chercher à nouveau.</p>
+<h3>Le prompt système</h3>
+<p>Il contient le personnage, les règles de vente et deux valeurs ajoutées à chaque message : la date du jour et la liste réelle des catégories, pièces, styles et couleurs. C'est ce qui permet au modèle de traduire « divan » par la bonne valeur du catalogue.</p>
+<h3>La fin d'une conversation</h3>
+<p>Le bot pose une question <code>yes_no</code> avec un <code>goodbye</code>. « Oui » ou « yes » ferme directement. Pour une autre formulation (« ok, je le prends »), le modèle répond avec <code>finished: true</code>, mais le code ne l'accepte que si la question de confirmation vient d'être posée.</p>
+
+<h2 id="extras">7. Images et faux produits</h2>
+<p><strong><code>images.py</code></strong> dessine chaque produit en SVG, sans rien stocker. La sous-catégorie choisit la fonction de dessin (dictionnaire <code>SHAPES</code>), les dimensions donnent les proportions, et l'uuid sert de graine au hasard : le même produit donne toujours la même image. Pour un nouveau meuble, écris une fonction <code>draw_xxx</code> et ajoute-la à <code>SHAPES</code>.</p>
+<p><strong><code>seed_products.py</code></strong> crée de faux meubles crédibles avec Faker, à partir de plages réalistes par type de meuble. Chaque exécution <em>ajoute</em> des produits, elle ne remplace rien.</p>
+
+<h2 id="lancer">8. Lancer le projet</h2>
+<pre><code>cd backend
+python -m venv .env
+source .env/bin/activate            # avec fish : source .env/bin/activate.fish
+pip install -r requirements.txt
+cp .env.example .env.local          # puis mets ta clé dedans
+python manage.py makemigrations product chat
+python manage.py migrate
+python manage.py seed_products --count 1000
+python manage.py runserver          # http://localhost:8000/api/</code></pre>
+<p>Après un changement dans un <code>models.py</code> : <code>makemigrations</code>, puis <code>migrate</code>. Pour entrer dans <code>/admin/</code> : <code>python manage.py createsuperuser</code>.</p>
+
+<h2 id="refaire">9. En refaire un pareil</h2>
+<p>Voici la même architecture, réduite au minimum : un catalogue <code>item</code> et un agent à deux outils. Suis l'ordre, car chaque étape dépend de la précédente.</p>
+
+<h3>Étape 1. Créer le projet</h3>
+<pre><code>mkdir monprojet &amp;&amp; cd monprojet
+python -m venv .venv
+source .venv/bin/activate           # avec fish : source .venv/bin/activate.fish
+pip install django djangorestframework django-cors-headers python-dotenv langgraph langchain-anthropic
+django-admin startproject config .
+python manage.py startapp item
+python manage.py startapp chat
+echo "ANTHROPIC_API_KEY=ta_cle" &gt; .env.local
+printf ".venv/\n.env.local\ndb.sqlite3\n__pycache__/\n" &gt; .gitignore</code></pre>
+<h3>Étape 2. <code>config/settings.py</code>, à ajouter à la fin</h3>
+<pre><code>from dotenv import load_dotenv
+load_dotenv(BASE_DIR / ".env.local")   # ANTHROPIC_API_KEY=...
+
+INSTALLED_APPS += ["rest_framework", "corsheaders", "item", "chat"]
+MIDDLEWARE.insert(0, "corsheaders.middleware.CorsMiddleware")
+CORS_ALLOWED_ORIGINS = ["http://localhost:5173"]</code></pre>
+<h3>Étape 3. Le catalogue</h3>
+<p><code>item/models.py</code></p>
+<pre><code>import uuid
+from django.db import models
+
+
+class Item(models.Model):
+    uuid = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
+    sku = models.CharField(max_length=64, unique=True)
+    name = models.CharField(max_length=255)
+    category = models.CharField(max_length=100)
+    price = models.DecimalField(max_digits=10, decimal_places=2)
+    stock = models.PositiveIntegerField(default=0)</code></pre>
+<p><code>item/serializers.py</code></p>
+<pre><code>from rest_framework import serializers
+from .models import Item
+
+
+class ItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Item
+        exclude = ["id"]</code></pre>
+<p><code>item/views.py</code></p>
+<pre><code>from rest_framework import viewsets
+from .models import Item
+from .serializers import ItemSerializer
+
+
+class ItemViewSet(viewsets.ModelViewSet):
+    queryset = Item.objects.all()
+    serializer_class = ItemSerializer
+    lookup_field = "uuid"</code></pre>
+<h3>Étape 4. Les tables du chat : <code>chat/models.py</code></h3>
+<pre><code>import uuid
+from django.db import models
+
+
+class Conversation(models.Model):
+    uuid = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
+    title = models.CharField(max_length=255)
+
+
+class Message(models.Model):
+    conversation = models.ForeignKey(Conversation, models.CASCADE, related_name="messages")
+    role = models.CharField(max_length=10)                  # "user" ou "bot"
+    type = models.CharField(max_length=20, default="text")  # "text" ou "cards"
+    content = models.JSONField()                            # la forme dépend de type
+
+    class Meta:
+        ordering = ["id"]</code></pre>
+<h3>Étape 5. Les outils : <code>chat/tools.py</code></h3>
+<pre><code>import json
+from typing import Literal
+
+from langchain_core.tools import ToolException, tool
+from pydantic import BaseModel, Field
+
+from item.models import Item
+from item.serializers import ItemSerializer
+
+
+class SearchItem(BaseModel):
+    category: str | None = None
+    max_price: float | None = Field(None, ge=0)
+
+
+LOOKUPS = {"category": "category__iexact", "max_price": "price__lte"}
+
+
+@tool(args_schema=SearchItem)
+def search_item(**filters) -&gt; str:
+    """Search the catalog. Every filter is optional."""
+    items = Item.objects.filter(**{LOOKUPS[k]: v for k, v in filters.items() if v is not None})
+    rows = items.order_by("price").values("sku", "name", "price", "stock")[:10]
+    return json.dumps({"total": items.count(), "items": list(rows)}, default=str)
+
+
+class Respond(BaseModel):
+    type: Literal["text", "cards"]
+    text: str = Field(min_length=1)
+    skus: list[str] = Field(default=[], description="Only for 'cards'")
+
+
+@tool(args_schema=Respond, response_format="content_and_artifact")
+def respond(type: str, text: str, skus: list[str] = []):
+    """Answer the user. This ends your turn."""
+    content = {"text": text}
+    if type == "cards":
+        items = Item.objects.filter(sku__in=skus)
+        if not skus or len(items) != len(set(skus)):
+            raise ToolException("Unknown or missing SKU.")
+        content["items"] = [dict(i) for i in ItemSerializer(items, many=True).data]
+    return "Shown to the user.", (type, content)  # (pour le modèle, pour ton code)
+
+
+TOOLS = [search_item, respond]</code></pre>
+<h3>Étape 6. La boucle : <code>chat/agent.py</code></h3>
+<pre><code>from functools import lru_cache
+
+from langchain_anthropic import ChatAnthropic
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import ToolException
+from langgraph.graph import END, START, MessagesState, StateGraph
+from pydantic import ValidationError
+
+from .tools import TOOLS
+
+SYSTEM_PROMPT = "Tu es vendeur. Tes faits viennent uniquement de tes outils."
+
+
+@lru_cache
+def get_model():
+    model = ChatAnthropic(model="claude-haiku-5-5", max_tokens=4096, timeout=60)
+    return model.bind_tools(TOOLS, tool_choice="any", parallel_tool_calls=False)
+
+
+def call_model(state):
+    return {"messages": [get_model().invoke(state["messages"])]}
+
+
+def call_tools(state):
+    tools, results = {t.name: t for t in TOOLS}, []
+    for call in state["messages"][-1].tool_calls:
+        try:
+            if call["name"] not in tools:
+                raise ToolException(f"No tool named {call['name']}.")
+            results.append(tools[call["name"]].invoke(call))
+        except (ValidationError, ToolException) as error:  # le modèle lit l'erreur et se corrige
+            results.append(ToolMessage(str(error), tool_call_id=call["id"], status="error"))
+    return {"messages": results}
+
+
+graph = StateGraph(MessagesState)
+graph.add_node("model", call_model)
+graph.add_node("tools", call_tools)
+graph.add_edge(START, "model")
+graph.add_conditional_edges("model", lambda s: "tools" if s["messages"][-1].tool_calls else END, ["tools", END])
+graph.add_conditional_edges("tools", lambda s: END if s["messages"][-1].artifact else "model", ["model", END])
+GRAPH = graph.compile()
+
+
+def load_history(conversation):
+    history = []
+    for m in conversation.messages.all() if conversation else []:
+        if m.role == "user":
+            history.append(HumanMessage(m.content["text"]))
+        else:  # on rejoue la réponse comme un appel à respond
+            args = {"type": m.type, "text": m.content["text"]}
+            if m.type == "cards":
+                args["skus"] = [i["sku"] for i in m.content["items"]]
+            call = {"name": "respond", "args": args, "id": f"respond_{m.pk}"}
+            history += [AIMessage("", tool_calls=[call]),
+                        ToolMessage("Shown to the user.", tool_call_id=call["id"])]
+    return history
+
+
+def run_agent(prompt, conversation):
+    messages = [SystemMessage(SYSTEM_PROMPT), *load_history(conversation), HumanMessage(prompt)]
+    last = GRAPH.invoke({"messages": messages}, {"recursion_limit": 20})["messages"][-1]
+    if not isinstance(last, ToolMessage):
+        raise RuntimeError("The model stopped without answering.")
+    return last.artifact  # (type, content)</code></pre>
+<h3>Étape 7. Le déroulement : <code>chat/services.py</code></h3>
+<pre><code>import logging
+
+from django.db import transaction
+from rest_framework.exceptions import APIException
+
+from .agent import run_agent
+from .models import Conversation
+
+
+class BotUnavailable(APIException):
+    status_code = 503
+    default_detail = "The assistant is not available right now."
+
+
+def send_prompt(prompt, conversation):
+    try:
+        reply_type, content = run_agent(prompt, conversation)  # lent : hors transaction
+    except Exception as error:
+        logging.getLogger(__name__).exception("The agent failed")
+        raise BotUnavailable from error
+
+    with transaction.atomic():  # on sauve tout, ou rien
+        conversation = conversation or Conversation.objects.create(title=prompt[:80])
+        question = conversation.messages.create(role="user", content={"text": prompt})
+        reply = conversation.messages.create(role="bot", type=reply_type, content=content)
+    return conversation, [question, reply]</code></pre>
+<h3>Étape 8. La route du chat : <code>chat/views.py</code></h3>
+<p class="soft">Les serializers sont ici pour faire court. Déplace-les dans <code>chat/serializers.py</code> quand le fichier grossit.</p>
+<pre><code>from rest_framework import serializers
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import Conversation, Message
+from .services import send_prompt
+
+
+class MessageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Message
+        fields = ["role", "type", "content"]
+
+
+class PromptSerializer(serializers.Serializer):
+    prompt = serializers.CharField(max_length=4000)
+    conversation = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=Conversation.objects.all(),
+        required=False, allow_null=True, default=None,
+    )
+
+
+class ChatView(APIView):
+    def post(self, request):
+        data = PromptSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        conversation, messages = send_prompt(**data.validated_data)
+        return Response({"conversation": conversation.uuid,
+                         "messages": MessageSerializer(messages, many=True).data})</code></pre>
+<h3>Étape 9. Les URL : <code>config/urls.py</code></h3>
+<pre><code>from django.urls import include, path
+from rest_framework.routers import DefaultRouter
+
+from chat.views import ChatView
+from item.views import ItemViewSet
+
+router = DefaultRouter()
+router.register("items", ItemViewSet)
+
+urlpatterns = [
+    path("api/chat/", ChatView.as_view()),
+    path("api/", include(router.urls)),
+]</code></pre>
+<h3>Étape 10. Essayer</h3>
+<pre><code>python manage.py makemigrations item chat
+python manage.py migrate
+python manage.py runserver
+
+# dans un autre terminal
+curl -X POST localhost:8000/api/items/ -H "Content-Type: application/json" \
+  -d '{"sku":"A1","name":"Chaise","category":"Chairs","price":"49.99","stock":3}'
+curl -X POST localhost:8000/api/chat/ -H "Content-Type: application/json" \
+  -d '{"prompt":"Je cherche une chaise à moins de 100"}'</code></pre>
+<h3>Pour l'adapter à ton sujet</h3>
+<ul>
+<li><strong>Autre catalogue</strong> (livres, recettes, voitures) : change <code>Item</code>, <code>SearchItem</code>, <code>LOOKUPS</code> et le prompt. La boucle ne bouge pas.</li>
+<li><strong>Nouvelle capacité</strong> : écris une fonction <code>@tool</code> avec son schéma et ajoute-la à <code>TOOLS</code>.</li>
+<li><strong>Nouveau type de réponse</strong> : ajoute-le au <code>Literal</code> de <code>Respond</code>, remplis son <code>content</code>, adapte <code>load_history</code>, puis crée le composant dans le frontend.</li>
+</ul>
+
+<h2 id="pieges">10. Pièges connus</h2>
+<h3>À ne pas recopier dans le prochain projet</h3>
+<ul>
+<li><strong>Les migrations sont ignorées par git.</strong> Sur un clone neuf, <code>makemigrations</code> sans nom d'app répond « No changes detected » et les tables ne sont jamais créées. Le <code>Dockerfile</code> a ce problème. Solution : versionner les dossiers <code>migrations/</code>.</li>
+<li><strong>L'environnement virtuel s'appelle <code>.env</code></strong>, un nom normalement réservé aux variables secrètes. Utilise <code>.venv</code>.</li>
+<li><strong>Il n'y a pas de <code>.dockerignore</code></strong> dans le backend : <code>COPY . /app</code> met dans l'image ta clé API (<code>.env.local</code>), la base et l'environnement virtuel s'ils sont présents.</li>
+<li><strong><code>db.sqlite3.bak</code> est dans git</strong> (environ 9 Mo).</li>
+</ul>
+<h3>Avant une mise en ligne</h3>
+<ul>
+<li>Aucune connexion n'est demandée : n'importe qui peut modifier les produits, lire toutes les conversations et consommer ta clé API.</li>
+<li>Sors <code>SECRET_KEY</code> du code, mets <code>DEBUG = False</code>, remplis <code>ALLOWED_HOSTS</code>, et remplace <code>runserver</code> par un vrai serveur comme Gunicorn.</li>
+<li><code>GET /api/products/</code> renvoie tout le catalogue d'un coup. Ajoute une pagination.</li>
+</ul>
+<h3>Écarts avec le README</h3>
+<ul>
+<li>Le README annonce du RAG avec ChromaDB et des étapes diffusées en direct. Rien de cela n'existe dans le code : l'agent utilise seulement SQL, et la réponse arrive d'un bloc.</li>
+<li>Il mentionne <code>docker-compose.yml</code>, absent du dépôt, et dit de copier la clé dans <code>.env</code> alors que le code lit <code>.env.local</code>.</li>
+<li>Le prompt parle de prix en CAD, mais la devise par défaut des produits est <code>USD</code>.</li>
+</ul>
+
+</body>
+</html>

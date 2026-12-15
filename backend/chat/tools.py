@@ -133,11 +133,19 @@ class Respond(Strict):
         description="Only for the 'yes_no' question asking if the user is happy with the product "
         "they chose. If they answer Yes, this message is shown and the conversation is closed.",
     )
+    finished: bool = Field(
+        False,
+        description="Only for 'text'. True when the user accepts, in their own words, the product "
+        "in your last 'goodbye' question. Your text is then the goodbye and the conversation is "
+        "closed. False if they refuse, hesitate, ask something or add a condition.",
+    )
 
     @model_validator(mode="after")
     def check_type(self) -> Self:
         if self.goodbye and self.type != "yes_no":
             raise ValueError("goodbye is only allowed for 'yes_no'")
+        if self.finished and self.type != "text":
+            raise ValueError("finished is only allowed for 'text'")
         if (self.type == "choice_product") != bool(self.product_skus):
             raise ValueError("product_skus is required for 'choice_product' and only allowed there")
         if (self.type == "form") != bool(self.fields):
@@ -154,6 +162,7 @@ def respond(
     product_skus: list[str] = [],
     fields: list[FormField] = [],
     goodbye: str | None = None,
+    finished: bool = False,
 ) -> tuple[str, tuple[str, dict[str, Any]]]:
     """Answer the user. This ends your turn, so call it once you have all you need.
 
@@ -175,6 +184,8 @@ def respond(
         content["fields"] = [field.model_dump(exclude_defaults=True) for field in fields]
     elif goodbye:
         content["goodbye"] = goodbye
+    elif finished:
+        content["finished"] = True
 
     return "Shown to the user.", (message_type, content)
 

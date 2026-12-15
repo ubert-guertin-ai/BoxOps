@@ -6,7 +6,7 @@ interface YesNoBoxProps {
 export default function YesNoBox({ disabled, onAnswer }: YesNoBoxProps) {
   return (
     <div className="flex gap-2">
-      {["Yes", "No"].map((answer) => (
+      {["Oui", "Non"].map((answer) => (
         <button
           key={answer}
           type="button"

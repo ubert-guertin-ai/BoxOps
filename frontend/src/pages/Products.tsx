@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useLoaderData } from "react-router-dom";
 
+import ProductImage from "~/components/ProductImage";
 import type { Product } from "~/services/productService";
 
 // "120.00" -> "120 cm"
@@ -15,7 +16,15 @@ function display(value: ReactNode) {
 
 // To add a column, add a line here
 const columns: { label: string; render: (p: Product) => ReactNode }[] = [
-  { label: "Name", render: (p) => p.name },
+  {
+    label: "Name",
+    render: (p) => (
+      <div className="flex items-center gap-3">
+        <ProductImage product={p} className="w-20 shrink-0 rounded" />
+        {p.name}
+      </div>
+    ),
+  },
   { label: "SKU", render: (p) => p.sku },
   { label: "Price", render: (p) => `${p.price} ${p.currency}` },
   { label: "Stock", render: (p) => p.stock_quantity },

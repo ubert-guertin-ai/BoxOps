@@ -1,3 +1,4 @@
+import ProductImage from "~/components/ProductImage";
 import type { Product } from "~/services/productService";
 
 interface ProductBoxProps {
@@ -7,7 +8,7 @@ interface ProductBoxProps {
   onReject: (answer: string) => void;
 }
 
-const rejectText = "I'm not convinced by that choice.";
+const rejectText = "Je ne suis pas satisfait de ces choix.";
 
 function dimensions({ width_cm, depth_cm, height_cm }: Product) {
   const sizes = [width_cm, depth_cm, height_cm];
@@ -15,12 +16,7 @@ function dimensions({ width_cm, depth_cm, height_cm }: Product) {
   return `${sizes.map(Number).join(" × ")} cm`;
 }
 
-export default function ProductBox({
-  products,
-  disabled,
-  onSelect,
-  onReject,
-}: ProductBoxProps) {
+export default function ProductBox({ products, disabled, onSelect, onReject }: ProductBoxProps) {
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       {products.map((p) => (
@@ -28,6 +24,7 @@ export default function ProductBox({
           key={p.uuid}
           className="flex flex-col gap-1 rounded-lg border border-gray-200 p-4 text-sm"
         >
+          <ProductImage product={p} className="mb-2 w-full rounded-md" />
           <div className="flex justify-between gap-2 text-base font-medium">
             <span>{p.name}</span>
             <span className="whitespace-nowrap">
@@ -43,7 +40,7 @@ export default function ProductBox({
             onClick={() => onSelect(p)}
             className="mt-auto rounded-lg border border-blue-600 px-4 py-1 text-blue-600 hover:bg-blue-50 disabled:pointer-events-none disabled:opacity-50"
           >
-            Choose
+            Choisir
           </button>
         </div>
       ))}

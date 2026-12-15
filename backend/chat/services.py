@@ -47,12 +47,10 @@ def start_conversation() -> Conversation:
     return conversation
 
 
-def get_goodbye(prompt: str, conversation: Conversation | None) -> str | None:
-    """Return the goodbye message if the user has just said they are happy with their choice."""
+def get_goodbye(conversation: Conversation | None) -> str | None:
+    """Return the goodbye message if the bot has just asked the user to confirm their choice."""
     last = conversation.messages.last() if conversation else None
-    if last and last.role == Message.Role.BOT and prompt.strip().lower() == "yes":
-        return last.content.get("goodbye")
-    return None
+    return last.content.get("goodbye") if last and last.role == Message.Role.BOT else None
 
 
 def send_prompt(prompt: str, conversation: Conversation | None) -> tuple[Conversation, list[Message]]:
@@ -61,11 +59,15 @@ def send_prompt(prompt: str, conversation: Conversation | None) -> tuple[Convers
     Without a conversation, a new one is started and its greeting is returned too.
     The conversation is closed when the user is happy with their choice.
     """
-    goodbye = get_goodbye(prompt, conversation)
-    if goodbye:
+    goodbye = get_goodbye(conversation)
+    if goodbye and prompt.strip().lower() in {"oui", "yes"}:  # the button, no need for the model
+        finished = True
         reply_type, reply_content = Message.Type.TEXT, {"text": goodbye}
     else:
+        # The model understands the other ways to say yes ("ok je le prends"), but it can only
+        # close the conversation right after the confirmation question
         reply_type, reply_content = generate_reply(prompt, conversation)
+        finished = bool(reply_content.pop("finished", False) and goodbye)
 
     with transaction.atomic():
         new_messages: list[Message] = []
@@ -75,7 +77,7 @@ def send_prompt(prompt: str, conversation: Conversation | None) -> tuple[Convers
 
         if conversation.title == DEFAULT_TITLE:
             conversation.title = Truncator(" ".join(prompt.split())).chars(80)
-        conversation.is_finished = bool(goodbye)
+        conversation.is_finished = finished
         conversation.save(update_fields=["title", "is_finished", "updated_at"])
 
         question = conversation.messages.create(role=Message.Role.USER, content={"text": prompt})

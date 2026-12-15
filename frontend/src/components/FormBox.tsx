@@ -38,7 +38,7 @@ export default function FormBox({ fields, disabled, onSubmit }: FormBoxProps) {
 
             {field.type === "select" ? (
               <select name={field.name} required={field.required} className={inputStyle}>
-                <option value="">Select…</option>
+                <option value="">Sélectionner…</option>
                 {field.options?.map((option) => (
                   <option key={option}>{option}</option>
                 ))}
@@ -61,7 +61,7 @@ export default function FormBox({ fields, disabled, onSubmit }: FormBoxProps) {
           type="submit"
           className="self-start rounded-lg bg-blue-600 px-4 py-1.5 text-white enabled:hover:bg-blue-700"
         >
-          Send details
+          Soumettre les détails
         </button>
       </fieldset>
     </form>
