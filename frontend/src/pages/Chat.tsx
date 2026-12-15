@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import ConversationList from "~/components/ConversationList";
 import FormBox from "~/components/FormBox";
+import GrumpySwitch from "~/components/GrumpySwitch";
 import MessageBox from "~/components/MessageBox";
 import ProductBox from "~/components/ProductBox";
 import TypingBox from "~/components/TypingBox";
@@ -9,10 +10,13 @@ import YesNoBox from "~/components/YesNoBox";
 import { emptyChat, useChat } from "~/layouts/RootLayout";
 import ChatService, { ApiError, type Conversation } from "~/services/chatService";
 
+const GRUMPY_KEY = "grumpy";
+
 export default function ChatPage() {
   const [{ conversation, messages, pending, error, busy }, setChat] = useChat();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [prompt, setPrompt] = useState("");
+  const [grumpy, setGrumpy] = useState(() => localStorage.getItem(GRUMPY_KEY) === "true");
   const listRef = useRef<HTMLUListElement>(null);
   const startedRef = useRef(false); // React runs effects twice in development
   const finished = conversation?.is_finished ?? false;
@@ -70,7 +74,7 @@ export default function ChatPage() {
     return run(async () => {
       setChat((chat) => ({ ...chat, pending: text }));
       try {
-        const reply = await ChatService.send(text, conversation?.uuid);
+        const reply = await ChatService.send(text, grumpy, conversation?.uuid);
         setChat((chat) => ({
           ...chat,
           conversation: reply.conversation,
@@ -93,6 +97,11 @@ export default function ChatPage() {
 
     // Keep the text in the input if it could not be sent
     if (await send(text)) setPrompt("");
+  }
+
+  function changeGrumpy(value: boolean) {
+    localStorage.setItem(GRUMPY_KEY, String(value));
+    setGrumpy(value);
   }
 
   function openConversation(uuid: string) {
@@ -201,6 +210,7 @@ export default function ChatPage() {
         </ul>
 
         <form onSubmit={handleSubmit} className="flex flex-wrap gap-2">
+          <GrumpySwitch checked={grumpy} disabled={busy || finished} onChange={changeGrumpy} />
           <input
             type="text"
             name="prompt"

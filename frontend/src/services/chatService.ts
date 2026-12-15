@@ -58,10 +58,12 @@ async function request<T>(path: string, method = "GET", body?: object): Promise<
 export default class ChatService {
   // Without a conversation, the backend starts a new one.
   // `messages` holds everything that was just saved, the user message included.
-  static send(prompt: string, conversation?: string) {
+  // `grumpy` selects the system prompt used for this answer.
+  static send(prompt: string, grumpy: boolean, conversation?: string) {
     return request<{ conversation: Conversation; messages: ChatMessage[] }>("chat", "POST", {
       prompt,
       conversation,
+      grumpy,
     });
   }
 

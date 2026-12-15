@@ -36,6 +36,9 @@ class PromptSerializer(serializers.Serializer):
     # Leave empty to start a new conversation
     conversation = serializers.UUIDField(required=False, allow_null=True, default=None)
 
+    # Selects the system prompt for this answer
+    grumpy = serializers.BooleanField(required=False, default=False)
+
     def validate_conversation(self, value: UUID | None) -> Conversation | None:
         if value is None:
             return None
