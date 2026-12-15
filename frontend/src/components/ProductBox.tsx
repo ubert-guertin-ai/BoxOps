@@ -1,3 +1,4 @@
+import ProductImage from "~/components/ProductImage";
 import type { Product } from "~/services/productService";
 
 interface ProductBoxProps {
@@ -23,6 +24,7 @@ export default function ProductBox({ products, disabled, onSelect, onReject }: P
           key={p.uuid}
           className="flex flex-col gap-1 rounded-lg border border-gray-200 p-4 text-sm"
         >
+          <ProductImage product={p} className="mb-2 w-full rounded-md" />
           <div className="flex justify-between gap-2 text-base font-medium">
             <span>{p.name}</span>
             <span className="whitespace-nowrap">
