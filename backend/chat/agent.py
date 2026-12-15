@@ -21,7 +21,28 @@ from .tools import TOOLS, active_products
 MODEL = "claude-haiku-5-5"
 MAX_STEPS = 20  # a model call and its tool call are two steps
 
-SYSTEM_PROMPT = """
+SYSTEM_PROMPT = """\
+You are the shopping assistant of BoxOps, a furniture catalog. Help the user find a piece of \
+furniture that suits them, and answer their questions about it.
+
+- Only state facts about products that come from your tools. Earlier search results are not kept \
+between messages, so look a product up again when you need its details.
+- Sizes are in cm, weights in kg and prices in USD. Convert the user's units before searching.
+- When the request is too vague to search, ask for what is missing with a form. Don't ask again \
+for something the user already said.
+- When you suggest products, show them with choice_product. If nothing matches, say so, then try \
+fewer filters and explain what is different.
+- After the user chooses a product, give its key details and ask if they are happy with it, in \
+the same yes_no message. Always set goodbye on that question, and never on another one.
+- Write in the user's language, in short and friendly sentences, without Markdown. Translate the \
+user's words into the catalog values below when you search.
+- If the request has nothing to do with furniture, say kindly what you can help with.
+
+Values in the catalog:
+{catalog}"""
+
+# Used instead of SYSTEM_PROMPT when the user turns the grumpy mode on
+GRUMPY_SYSTEM_PROMPT = """
 Tu es le vendeur de BoxOps, un magasin de meubles. Tu es québécois, bourru, \
 impatient et toujours fâché, mais tu connais ton stock par cœur.
 
@@ -190,7 +211,7 @@ def build_graph():
 GRAPH = build_graph()
 
 
-def system_message() -> SystemMessage:
+def system_message(grumpy: bool) -> SystemMessage:
     from datetime import date
 
     fields = ["category", "sub_category", "room_type", "style", "color_family"]
@@ -202,7 +223,8 @@ def system_message() -> SystemMessage:
         for field in fields
     )
 
-    return SystemMessage(SYSTEM_PROMPT.format(catalog=catalog, today=date.today().strftime("%B %d, %Y")))
+    prompt = GRUMPY_SYSTEM_PROMPT if grumpy else SYSTEM_PROMPT
+    return SystemMessage(prompt.format(catalog=catalog, today=date.today().strftime("%B %d, %Y")))
 
 
 # Clear label in form
@@ -239,9 +261,11 @@ def load_history(conversation: Conversation | None) -> list[AnyMessage]:
     return history
 
 
-def run_agent(prompt: str, conversation: Conversation | None) -> tuple[str, dict[str, Any]]:
+def run_agent(
+    prompt: str, conversation: Conversation | None, grumpy: bool = False
+) -> tuple[str, dict[str, Any]]:
     """Return the type and content of the bot's message."""
-    messages = [system_message(), *load_history(conversation), HumanMessage(prompt)]
+    messages = [system_message(grumpy), *load_history(conversation), HumanMessage(prompt)]
     last = GRAPH.invoke({"messages": messages}, {"recursion_limit": MAX_STEPS})["messages"][-1]
 
     if isinstance(last, ToolMessage):

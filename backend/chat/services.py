@@ -20,10 +20,12 @@ class BotUnavailable(APIException):
     default_detail = "The assistant is not available right now."
 
 
-def generate_reply(prompt: str, conversation: Conversation | None) -> tuple[str, dict[str, Any]]:
+def generate_reply(
+    prompt: str, conversation: Conversation | None, grumpy: bool
+) -> tuple[str, dict[str, Any]]:
     """Return the type and content of the bot's message (see Message for the formats)."""
     try:
-        return run_agent(prompt, conversation)
+        return run_agent(prompt, conversation, grumpy)
     except Exception as error:  # API error, missing key, too many steps...
         logger.exception("The agent failed")
         raise BotUnavailable from error
@@ -53,7 +55,9 @@ def get_goodbye(conversation: Conversation | None) -> str | None:
     return last.content.get("goodbye") if last and last.role == Message.Role.BOT else None
 
 
-def send_prompt(prompt: str, conversation: Conversation | None) -> tuple[Conversation, list[Message]]:
+def send_prompt(
+    prompt: str, conversation: Conversation | None, grumpy: bool = False
+) -> tuple[Conversation, list[Message]]:
     """
     Answer the prompt, then save and return the new messages. Nothing is saved if the bot fails.
     Without a conversation, a new one is started and its greeting is returned too.
@@ -66,7 +70,7 @@ def send_prompt(prompt: str, conversation: Conversation | None) -> tuple[Convers
     else:
         # The model understands the other ways to say yes ("ok je le prends"), but it can only
         # close the conversation right after the confirmation question
-        reply_type, reply_content = generate_reply(prompt, conversation)
+        reply_type, reply_content = generate_reply(prompt, conversation, grumpy)
         finished = bool(reply_content.pop("finished", False) and goodbye)
 
     with transaction.atomic():
