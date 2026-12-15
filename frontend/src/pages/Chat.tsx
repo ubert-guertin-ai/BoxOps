@@ -144,7 +144,7 @@ export default function ChatPage() {
               onClick={startNewSearch}
               className="rounded-lg border border-gray-300 px-3 py-1 text-sm text-gray-600 hover:bg-gray-50 disabled:opacity-50"
             >
-              New search
+              Nouvelle conversation
             </button>
           )}
         </div>
@@ -178,10 +178,7 @@ export default function ChatPage() {
               )}
 
               {message.type === "yes_no" && (
-                <YesNoBox
-                  disabled={busy || finished || index < lastUserIndex}
-                  onAnswer={send}
-                />
+                <YesNoBox disabled={busy || finished || index < lastUserIndex} onAnswer={send} />
               )}
             </li>
           ))}

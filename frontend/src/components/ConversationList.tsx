@@ -15,10 +15,10 @@ export default function ConversationList({
 }: ConversationListProps) {
   return (
     <aside className="flex max-h-40 min-h-0 flex-col gap-2 border-gray-200 max-lg:border-t max-lg:pt-4 lg:max-h-none lg:border-l lg:pl-4">
-      <h2 className="font-bold">History</h2>
+      <h2 className="font-bold">Historique</h2>
 
       {conversations.length === 0 && (
-        <p className="text-sm text-gray-500">No conversations yet</p>
+        <p className="text-sm text-gray-500">Aucune conversation pour le moment</p>
       )}
 
       <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto">

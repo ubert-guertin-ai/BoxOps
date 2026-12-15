@@ -51,7 +51,7 @@ export default function ConversationItem({
 
   const status = (
     <span className={is_finished ? "text-xs text-gray-500" : "text-xs text-blue-600"}>
-      {is_finished ? "Finished" : "In progress"}
+      {is_finished ? "Fini" : "En cours..."}
     </span>
   );
 
@@ -75,14 +75,14 @@ export default function ConversationItem({
             disabled={disabled || !newTitle.trim()}
             className={`${smallButtonStyle} border-blue-600 bg-blue-600 text-white`}
           >
-            Save
+            Enregister
           </button>
           <button
             type="button"
             onClick={() => setNewTitle(null)}
             className={`${smallButtonStyle} border-gray-300 bg-white`}
           >
-            Cancel
+            Annuler
           </button>
         </form>
         {status}
@@ -131,7 +131,7 @@ export default function ConversationItem({
           }}
           className={menuButtonStyle}
         >
-          Rename
+          Renommer
         </button>
         <button
           type="button"
@@ -141,7 +141,7 @@ export default function ConversationItem({
           }}
           className={`${menuButtonStyle} text-red-700`}
         >
-          Delete
+          Supprimer
         </button>
       </div>
     </li>
